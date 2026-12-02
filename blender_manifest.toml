@@ -1,0 +1,10 @@
+schema_version = "1.0.0"
+id = "witness_solver"
+version = "1.0.0"
+name = "Witness Solver"
+tagline = "Multi-View Point & Rigid Body Tracking"
+maintainer = "Naoki Korematsu"
+type = "add-on"
+tags = ["Tracking"]
+blender_version_min = "4.2.4"
+license = ["SPDX:GPL-3.0-or-later"]
