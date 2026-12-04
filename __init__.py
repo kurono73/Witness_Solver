@@ -14,14 +14,6 @@ from . import depth
 from .solver import intersect_rays, interpolate_depth, prepare_depth_curve
 from .rigid import fit_pose, prepare_motion
 
-bl_info = {
-    "name": "Witness Solver", "author": "Witness Solver contributors",
-    "version": (1, 0, 0), "blender": (4, 2, 4),
-    "location": "3D View / Movie Clip Editor > Sidebar > Witness",
-    "description": "Multi-View Point & Rigid Body Tracking",
-    "category": "Tracking",
-}
-
 HAS_ACTION_SLOTS = 'action_slot' in bpy.types.AnimData.bl_rna.properties
 
 _busy = False
@@ -84,7 +76,7 @@ RIGID_WEIGHT_COLUMN = 0.51
 
 def schedule_sync(self=None, context=None):
     scene = context.scene if context else bpy.context.scene
-    if _busy or not scene or not scene.mvt.auto_update:
+    if _busy or not scene or not scene.mvt.auto_update or not scene.mvt.points:
         return
     if not bpy.app.timers.is_registered(refresh_settings):
         bpy.app.timers.register(refresh_settings, first_interval=0.05)
@@ -175,8 +167,12 @@ def update_mode(self, context):
 
 
 def update_auto(self, context):
-    configure_frame_handler()
-    schedule_sync(self, context)
+    if self.auto_update:
+        schedule_sync(self, context)
+    elif self.id_data == context.scene:
+        for callback in (refresh_settings, refresh_frame):
+            if bpy.app.timers.is_registered(callback):
+                bpy.app.timers.unregister(callback)
     redraw_editors()
 
 
@@ -403,7 +399,6 @@ class MVT_Settings(bpy.types.PropertyGroup):
     ], default='POINT', update=update_mode)
     rigid_bodies: CollectionProperty(type=MVT_RigidBody)
     active_rigid_body: IntProperty(update=redraw_editors)
-    rigid_bodies_migrated: BoolProperty(default=False, options={'HIDDEN'})
     points: CollectionProperty(type=MVT_Point)
     active_point: IntProperty(update=redraw_editors)
     auto_update: BoolProperty(name="Live Updates", default=False, update=update_auto,
@@ -1210,7 +1205,7 @@ def live_handler(scene, depsgraph=None, automatic=False):
 
 def refresh_frame():
     scene = bpy.context.scene
-    if scene and scene.mvt.auto_update and not bpy.app.is_job_running('RENDER'):
+    if scene and scene.mvt.auto_update and scene.mvt.points and not bpy.app.is_job_running('RENDER'):
         live_handler(scene, automatic=True)
         redraw_editors()
     return None
@@ -1218,31 +1213,11 @@ def refresh_frame():
 
 @persistent
 def queue_frame_refresh(scene, _depsgraph=None):
-    if (_busy or bpy.app.is_job_running('RENDER') or scene != bpy.context.scene
-            or not scene.mvt.auto_update or not scene.mvt.points):
+    if (_busy or not scene.mvt.auto_update or not scene.mvt.points
+            or scene != bpy.context.scene or bpy.app.is_job_running('RENDER')):
         return
     if not bpy.app.timers.is_registered(refresh_frame):
         bpy.app.timers.register(refresh_frame, first_interval=0)
-
-
-def configure_frame_handler():
-    handlers = bpy.app.handlers.frame_change_post
-    if any(scene.mvt.auto_update and scene.mvt.points for scene in bpy.data.scenes):
-        if queue_frame_refresh not in handlers:
-            handlers.append(queue_frame_refresh)
-    else:
-        if queue_frame_refresh in handlers:
-            handlers.remove(queue_frame_refresh)
-        for callback in (refresh_settings, refresh_frame):
-            if bpy.app.timers.is_registered(callback):
-                bpy.app.timers.unregister(callback)
-
-
-def initialize_auto_update():
-    migrate_scene_settings()
-    configure_frame_handler()
-    schedule_sync()
-    return None
 
 
 def refresh_settings():
@@ -1258,7 +1233,8 @@ def sync_timer(prepare=True, automatic=False):
     _busy = True
     try:
         scene = bpy.context.scene
-        if not scene or (automatic and (not scene.mvt.auto_update or bpy.app.is_job_running('RENDER'))):
+        if not scene or (automatic and (not scene.mvt.auto_update or not scene.mvt.points
+                                        or bpy.app.is_job_running('RENDER'))):
             return None
         sync_inputs(scene)
         bpy.context.view_layer.update()
@@ -1289,61 +1265,8 @@ def load_handler(_):
     _depth_curves.clear()
     _rigid_preview.clear()
     _rigid_motion.clear()
-    migrate_scene_settings()
-    for scene in bpy.data.scenes:
-        settings = scene.mvt
-        if (settings.points and scene.is_editable and not settings.is_property_set('use_custom_range')
-                and (settings.is_property_set('frame_start') or settings.is_property_set('frame_end'))):
-            settings["use_custom_range"] = True
     subscribe_preview_range()
-    configure_frame_handler()
     schedule_sync()
-
-
-def migrate_rigid_body(settings):
-    if settings.rigid_bodies_migrated:
-        return
-    settings['rigid_bodies_migrated'] = True
-    fields = [key for key in MVT_RigidBody.__annotations__ if key.startswith('rigid_')]
-    if settings.rigid_bodies or not (any(key in settings for key in fields)
-                                    or any(key in point for point in settings.points for key in MVT_RigidMember.__annotations__)):
-        return
-    body = settings.rigid_bodies.add()
-    body.name = 'Rigid Body 1'
-    for key in fields:
-        if key in settings:
-            body[key] = settings[key]
-    for point in settings.points:
-        member = body.members.add()
-        for key in MVT_RigidMember.__annotations__:
-            if key in point:
-                member[key] = point[key]
-    for key in fields:
-        if key in settings:
-            del settings[key]
-    for point in settings.points:
-        for key in MVT_RigidMember.__annotations__:
-            if key in point:
-                del point[key]
-
-
-def migrate_scene_settings():
-    for scene in bpy.data.scenes:
-        if not scene.is_editable:
-            continue
-        settings = scene.mvt
-        migrate_rigid_body(settings)
-        active_point = current_point(scene)
-        if active_point and not settings.is_property_set('marker_shape'):
-            style = active_point.get('marker_shape')
-            if style in range(5):
-                settings['marker_shape'] = style
-        for point in settings.points:
-            if 'live' in point:
-                # Old files could disable preview while Drive Output remained set.
-                if not point['live']:
-                    point['drive_output'] = False
-                del point['live']
 
 
 class MVT_OT_point_add(bpy.types.Operator):
@@ -1357,8 +1280,6 @@ class MVT_OT_point_add(bpy.types.Operator):
         settings = scene.mvt
         template_index = settings.active_point if current_point(scene) else None
         first_point = not settings.points
-        if first_point:
-            settings["use_custom_range"] = settings.use_custom_range
         point = settings.points.add()
         for body in settings.rigid_bodies:
             body.members.add()['rigid_use'] = len(settings.rigid_bodies) == 1
@@ -1812,7 +1733,6 @@ class MVT_OT_rigid_body_add(bpy.types.Operator):
 
     def execute(self, context):
         settings = context.scene.mvt
-        migrate_rigid_body(settings)
         names = {body.name for body in settings.rigid_bodies}
         number = len(names) + 1
         while f'Rigid Body {number}' in names:
@@ -2623,20 +2543,11 @@ class MVT_PT_view(bpy.types.Panel):
     draw = draw_panel
 
 
-class MVT_PT_clip(bpy.types.Panel):
-    bl_label = 'Witness Solver'
-    bl_idname = 'MVT_PT_clip'
-    bl_space_type = 'CLIP_EDITOR'
-    bl_region_type = 'UI'
-    bl_category = 'Witness'
-    draw = draw_panel
-
-
 classes = (MVT_DepthSample, MVT_QualityRun, MVT_Observation, MVT_Point, MVT_RigidMember, MVT_RigidBody, MVT_Settings, MVT_OT_point_add,
            MVT_OT_point_remove, MVT_OT_observation, MVT_OT_expand_views, MVT_OT_update, MVT_OT_bake,
            MVT_OT_rigid_body_add, MVT_OT_rigid_body_remove, MVT_OT_rigid_point_toggle, MVT_OT_rigid_add_output,
            MVT_OT_rigid_capture, MVT_OT_rigid_bake, MVT_OT_recreate_output, MVT_OT_range,
-           MVT_UL_rigid_bodies, MVT_UL_points, MVT_PT_view, MVT_PT_clip)
+           MVT_UL_rigid_bodies, MVT_UL_points, MVT_PT_view)
 
 
 def register():
@@ -2645,12 +2556,17 @@ def register():
         bpy.utils.register_class(cls)
     bpy.types.Scene.mvt = PointerProperty(type=MVT_Settings)
     depth.register()
+    bpy.app.handlers.frame_change_post.append(queue_frame_refresh)
     bpy.app.handlers.load_post.append(load_handler)
     bpy.app.handlers.undo_post.append(clear_analysis_caches)
     bpy.app.handlers.redo_post.append(clear_analysis_caches)
     subscribe_preview_range()
-    bpy.app.timers.register(initialize_auto_update, first_interval=0)
+    bpy.app.timers.register(refresh_settings, first_interval=0)
     if not bpy.app.background:
+        bpy.app.handlers.load_pre.append(depth.close_depth_modes)
+        bpy.app.handlers.save_pre.append(depth.restore_gizmos_for_save)
+        bpy.app.handlers.save_post.append(depth.resume_gizmos_after_save)
+        bpy.app.handlers.save_post_fail.append(depth.resume_gizmos_after_save)
         _timeline_handler = bpy.types.SpaceDopeSheetEditor.draw_handler_add(
             draw_timeline_quality, (), 'WINDOW', 'POST_PIXEL')
         _viewport_handler = bpy.types.SpaceView3D.draw_handler_add(
@@ -2672,16 +2588,19 @@ def unregister():
         bpy.types.SpaceView3D.draw_handler_remove(_marker_handler, 'WINDOW')
         _marker_handler = None
     redraw_editors()
-    for callback in (initialize_auto_update, refresh_settings, refresh_frame):
+    for callback in (refresh_settings, refresh_frame):
         if bpy.app.timers.is_registered(callback):
             bpy.app.timers.unregister(callback)
     bpy.msgbus.clear_by_owner(_range_subscription)
-    for handlers, callback in ((bpy.app.handlers.frame_change_post, queue_frame_refresh),
-                               (bpy.app.handlers.load_post, load_handler),
-                               (bpy.app.handlers.undo_post, clear_analysis_caches),
-                               (bpy.app.handlers.redo_post, clear_analysis_caches)):
-        if callback in handlers:
-            handlers.remove(callback)
+    bpy.app.handlers.frame_change_post.remove(queue_frame_refresh)
+    bpy.app.handlers.load_post.remove(load_handler)
+    bpy.app.handlers.undo_post.remove(clear_analysis_caches)
+    bpy.app.handlers.redo_post.remove(clear_analysis_caches)
+    if not bpy.app.background:
+        bpy.app.handlers.load_pre.remove(depth.close_depth_modes)
+        bpy.app.handlers.save_pre.remove(depth.restore_gizmos_for_save)
+        bpy.app.handlers.save_post.remove(depth.resume_gizmos_after_save)
+        bpy.app.handlers.save_post_fail.remove(depth.resume_gizmos_after_save)
     depth.unregister()
     del bpy.types.Scene.mvt
     for cls in reversed(classes):

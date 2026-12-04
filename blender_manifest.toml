@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "witness_solver"
-version = "1.0.0"
+version = "1.0.1"
 name = "Witness Solver"
 tagline = "Multi-View Point & Rigid Body Tracking"
 maintainer = "Naoki Korematsu"

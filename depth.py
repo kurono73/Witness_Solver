@@ -644,22 +644,12 @@ class MVT_PT_depth(bpy.types.Panel):
 classes = (MVT_DepthSettings, MVT_OT_depth_pin, MVT_OT_depth_mode,
            MVT_OT_depth_adjust, MVT_GGT_depth, MVT_GT_depth_exit, MVT_GGT_depth_exit, MVT_PT_depth)
 
-depth_handlers = (
-    (bpy.app.handlers.load_pre, close_depth_modes),
-    (bpy.app.handlers.save_pre, restore_gizmos_for_save),
-    (bpy.app.handlers.save_post, resume_gizmos_after_save),
-    (bpy.app.handlers.save_post_fail, resume_gizmos_after_save),
-)
-
-
 def register():
     global _keymap, _keymap_item
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.mvt_depth = PointerProperty(type=MVT_DepthSettings)
     if not bpy.app.background:
-        for handlers, callback in depth_handlers:
-            handlers.append(callback)
         keyconfig = bpy.context.window_manager.keyconfigs.addon
         if keyconfig:
             _keymap = keyconfig.keymaps.new(name='Object Mode', space_type='EMPTY')
@@ -672,8 +662,6 @@ def unregister():
         _active.cancel(bpy.context)
     if not bpy.app.background:
         close_depth_modes()
-        for handlers, callback in depth_handlers:
-            handlers.remove(callback)
         if _keymap_item is not None:
             _keymap.keymap_items.remove(_keymap_item)
             _keymap = _keymap_item = None
