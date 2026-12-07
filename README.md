@@ -22,7 +22,7 @@ Witness Solver reconstructs a 3D trajectory from tracking data for **the same ph
 
 **Align the cameras before using Point or Rigid Body.** Use **[PinSolver](https://extensions.blender.org/add-ons/pin-solver/)** or Blender's camera tracking tools to match each perspective camera to its footage. The cameras need to share a coordinate system and scale. Use each clip's **Start Frame** to synchronize the footage.
 
-Open the **Witness** tab in the sidebar (`N`) of the 3D Viewport or Movie Clip Editor. Use **Ray Depth** in the 3D Viewport.
+Open the **Witness** tab in the 3D Viewport sidebar (`N`).
 
 ### Point
 
